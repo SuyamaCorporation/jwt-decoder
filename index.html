@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JWT デコーダ + 検証</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  textarea, pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  :focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  .jwt-h { color: #db2777; }
+  .jwt-p { color: #2563eb; }
+  .jwt-s { color: #059669; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+<header class="bg-white border-b border-slate-200">
+  <div class="max-w-6xl mx-auto px-4 py-4">
+    <h1 class="text-xl md:text-2xl font-bold">JWT デコーダ + 検証</h1>
+    <p class="text-xs md:text-sm text-slate-500 mt-1">JWT 文字列を貼り付けて構造をデコードします。署名検証は未実装（鍵管理なし）。</p>
+  </div>
+</header>
+
+<main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+
+  <section class="bg-white rounded-lg border border-slate-200 p-3 md:p-4">
+    <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+      <label for="jwtInput" class="font-semibold text-sm">JWT 入力（3つの部分をピリオドで連結）</label>
+      <div class="flex gap-1 flex-wrap">
+        <button id="sampleBtn" class="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded">サンプル</button>
+        <button id="clearBtn" class="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded">クリア</button>
+      </div>
+    </div>
+    <textarea id="jwtInput" aria-label="JWT 文字列" rows="4" spellcheck="false" class="w-full border border-slate-300 rounded p-2 break-all focus:border-blue-500" placeholder="eyJhbGciOi..."></textarea>
+    <div id="error" role="alert" class="mt-2 text-sm text-red-700 hidden bg-red-50 border border-red-200 rounded p-2"></div>
+    <div id="parts" class="mt-3 hidden text-xs break-all"></div>
+    <div id="expBadge" class="mt-3"></div>
+  </section>
+
+  <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="bg-white rounded-lg border border-slate-200 p-3 md:p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm text-pink-700">Header</h2>
+        <button class="copyBtn text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" data-target="hdr">コピー</button>
+      </div>
+      <pre id="hdr" class="bg-slate-50 p-2 rounded border border-slate-200 overflow-auto h-64 whitespace-pre-wrap"></pre>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-3 md:p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm text-blue-700">Payload</h2>
+        <button class="copyBtn text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" data-target="pld">コピー</button>
+      </div>
+      <pre id="pld" class="bg-slate-50 p-2 rounded border border-slate-200 overflow-auto h-64 whitespace-pre-wrap"></pre>
+      <div id="claims" class="mt-2 text-xs space-y-1"></div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200 p-3 md:p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sm text-emerald-700">Signature</h2>
+        <button class="copyBtn text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" data-target="sig">コピー</button>
+      </div>
+      <pre id="sig" class="bg-slate-50 p-2 rounded border border-slate-200 overflow-auto h-64 whitespace-pre-wrap break-all"></pre>
+      <p class="text-[11px] text-slate-500 mt-2">署名は base64url 生文字列のみ表示します。検証は未実装です。</p>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg border border-slate-200 p-3 md:p-4">
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="font-semibold text-sm">履歴（最新20件）</h2>
+      <button id="clearHist" class="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded">履歴クリア</button>
+    </div>
+    <ul id="history" class="text-xs space-y-1 max-h-48 overflow-auto"></ul>
+  </section>
+
+  <section class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900">
+    <strong>注意:</strong> 本ツールは署名検証を行いません（鍵管理なし）。表示内容を信頼の根拠にしないでください。すべてローカル処理で、外部送信はありません。
+  </section>
+</main>
+
+<footer class="max-w-6xl mx-auto px-4 py-6 text-center text-xs text-slate-500">
+  ローカル処理のみ・外部送信なし
+</footer>
+
+<script>
+const LS = 'app622_';
+const $ = id => document.getElementById(id);
+
+// base64url decode
+function b64urlDecode(s){
+  s = s.replace(/-/g,'+').replace(/_/g,'/');
+  const pad = s.length % 4;
+  if (pad) s += '='.repeat(4 - pad);
+  const bin = atob(s);
+  try {
+    // utf-8
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch(_){
+    return bin;
+  }
+}
+
+function tryParseJSON(s){
+  try { return JSON.parse(s); } catch(_) { return null; }
+}
+
+function formatTime(ts){
+  if (typeof ts !== 'number') return null;
+  const ms = ts < 1e12 ? ts * 1000 : ts;
+  const d = new Date(ms);
+  const jst = new Date(d.getTime());
+  const fmt = (date, tz) => {
+    const opts = { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone: tz };
+    return new Intl.DateTimeFormat('ja-JP', opts).format(date);
+  };
+  return {
+    jst: fmt(jst, 'Asia/Tokyo'),
+    utc: fmt(jst, 'UTC'),
+    rel: relTime(ms)
+  };
+}
+function relTime(ms){
+  const diff = ms - Date.now();
+  const abs = Math.abs(diff);
+  const s = Math.floor(abs/1000);
+  const m = Math.floor(s/60);
+  const h = Math.floor(m/60);
+  const d = Math.floor(h/24);
+  let v;
+  if (d > 0) v = d + '日';
+  else if (h > 0) v = h + '時間';
+  else if (m > 0) v = m + '分';
+  else v = s + '秒';
+  return diff > 0 ? (v + '後') : (v + '前');
+}
+
+const KNOWN = {
+  iss: '発行者 (issuer)',
+  sub: '主体 (subject)',
+  aud: '対象 (audience)',
+  exp: '有効期限 (expiration)',
+  iat: '発行日時 (issued at)',
+  nbf: '使用開始日時 (not before)',
+  jti: 'トークン ID (JWT ID)'
+};
+
+function decode(){
+  const raw = $('jwtInput').value.trim();
+  $('error').classList.add('hidden');
+  $('parts').classList.add('hidden');
+  $('expBadge').innerHTML = '';
+  $('hdr').textContent = ''; $('pld').textContent = ''; $('sig').textContent = '';
+  $('claims').innerHTML = '';
+  if (!raw) return;
+  const parts = raw.split('.');
+  if (parts.length !== 3){
+    $('error').textContent = '形式エラー: ピリオドで区切られた3つの部分が必要です（現在 ' + parts.length + '）';
+    $('error').classList.remove('hidden');
+    return;
+  }
+  const [h, p, s] = parts;
+  // visualize parts coloring
+  $('parts').innerHTML = '<span class="jwt-h">'+escapeHtml(h)+'</span>.<span class="jwt-p">'+escapeHtml(p)+'</span>.<span class="jwt-s">'+escapeHtml(s)+'</span>';
+  $('parts').classList.remove('hidden');
+
+  let hdrStr, pldStr;
+  try { hdrStr = b64urlDecode(h); } catch(e){ showErr('Header の Base64URL デコードに失敗: ' + e.message); return; }
+  try { pldStr = b64urlDecode(p); } catch(e){ showErr('Payload の Base64URL デコードに失敗: ' + e.message); return; }
+
+  const hdrObj = tryParseJSON(hdrStr);
+  const pldObj = tryParseJSON(pldStr);
+
+  $('hdr').textContent = hdrObj ? JSON.stringify(hdrObj, null, 2) : '(JSON ではない) ' + hdrStr;
+  $('pld').textContent = pldObj ? JSON.stringify(pldObj, null, 2) : '(JSON ではない) ' + pldStr;
+  $('sig').textContent = s || '(空)';
+
+  // claims
+  if (pldObj){
+    const list = document.createElement('div');
+    list.className = 'border-t border-slate-200 pt-2 mt-2 space-y-1';
+    let any = false;
+    Object.keys(KNOWN).forEach(k => {
+      if (k in pldObj){
+        any = true;
+        const wrap = document.createElement('div');
+        let extra = '';
+        if (['exp','iat','nbf'].includes(k)){
+          const t = formatTime(pldObj[k]);
+          if (t) extra = '<div class="ml-3 text-slate-600">JST: '+t.jst+'<br>UTC: '+t.utc+'<br>'+t.rel+'</div>';
+        }
+        wrap.innerHTML = '<div><span class="font-semibold">'+k+'</span> <span class="text-slate-500">'+KNOWN[k]+'</span> = <code>'+escapeHtml(JSON.stringify(pldObj[k]))+'</code></div>' + extra;
+        list.appendChild(wrap);
+      }
+    });
+    if (any) $('claims').appendChild(list);
+
+    // expiration badge
+    if (typeof pldObj.exp === 'number'){
+      const ms = pldObj.exp < 1e12 ? pldObj.exp * 1000 : pldObj.exp;
+      const expired = ms < Date.now();
+      const cls = expired ? 'bg-red-100 text-red-800 border-red-300' : 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      const lbl = expired ? 'expired (期限切れ)' : 'valid (有効期限内)';
+      $('expBadge').innerHTML = '<span class="inline-block text-xs font-semibold px-2 py-1 rounded border '+cls+'">'+lbl+'</span>';
+    }
+    if (typeof pldObj.nbf === 'number'){
+      const ms = pldObj.nbf < 1e12 ? pldObj.nbf * 1000 : pldObj.nbf;
+      if (ms > Date.now()){
+        $('expBadge').innerHTML += ' <span class="inline-block text-xs font-semibold px-2 py-1 rounded border bg-amber-100 text-amber-800 border-amber-300 ml-1">not yet valid (開始前)</span>';
+      }
+    }
+  }
+  saveHistory(raw);
+}
+function showErr(m){
+  $('error').textContent = m;
+  $('error').classList.remove('hidden');
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+$('jwtInput').addEventListener('input', decode);
+$('clearBtn').addEventListener('click', () => { $('jwtInput').value=''; decode(); });
+
+// sample (built by encoding here)
+function b64urlEncode(s){
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  bytes.forEach(b => bin += String.fromCharCode(b));
+  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+$('sampleBtn').addEventListener('click', () => {
+  const header = {alg:'HS256', typ:'JWT'};
+  const payload = {
+    iss: 'https://example.com',
+    sub: 'user-12345',
+    aud: 'demo-app',
+    exp: Math.floor(Date.now()/1000) + 3600,
+    iat: Math.floor(Date.now()/1000),
+    nbf: Math.floor(Date.now()/1000) - 60,
+    jti: 'a1b2c3d4',
+    name: '山田太郎',
+    role: 'admin'
+  };
+  const h = b64urlEncode(JSON.stringify(header));
+  const p = b64urlEncode(JSON.stringify(payload));
+  const s = 'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+  $('jwtInput').value = h + '.' + p + '.' + s;
+  decode();
+});
+
+document.querySelectorAll('.copyBtn').forEach(b => {
+  b.addEventListener('click', async () => {
+    const text = $(b.dataset.target).textContent;
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'コピー済'; setTimeout(()=>b.textContent='コピー',1200); }
+    catch(_){ b.textContent='失敗'; setTimeout(()=>b.textContent='コピー',1200); }
+  });
+});
+
+// history
+function loadHistory(){ try { return JSON.parse(localStorage.getItem(LS+'history')||'[]'); } catch(_){ return []; } }
+function saveHistory(token){
+  if (!token) return;
+  let h = loadHistory();
+  if (h.length && h[0].token === token) return;
+  h.unshift({token, ts: Date.now()});
+  h = h.slice(0, 20);
+  localStorage.setItem(LS+'history', JSON.stringify(h));
+  renderHistory();
+}
+function renderHistory(){
+  const h = loadHistory();
+  const ul = $('history');
+  ul.innerHTML = '';
+  if (!h.length){ ul.innerHTML = '<li class="text-slate-400">履歴なし</li>'; return; }
+  h.forEach(item => {
+    const li = document.createElement('li');
+    li.className = 'flex justify-between items-start gap-2 p-1 hover:bg-slate-50 rounded';
+    const preview = item.token.length > 60 ? item.token.slice(0, 30) + '...' + item.token.slice(-20) : item.token;
+    li.innerHTML = '<span class="flex-1 break-all">'+escapeHtml(preview)+'</span>';
+    const btn = document.createElement('button');
+    btn.className = 'text-blue-600 text-xs hover:underline shrink-0';
+    btn.textContent = '復元';
+    btn.addEventListener('click', () => { $('jwtInput').value = item.token; decode(); });
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+}
+$('clearHist').addEventListener('click', () => { localStorage.removeItem(LS+'history'); renderHistory(); });
+renderHistory();
+</script>
+</body>
+</html>
